@@ -29,3 +29,8 @@ After the day, changes refresh the living version instead (never a new snapshot)
 ```
 node scripts/snapshot.mjs <page.html> --live    # live/<Project>.html; the homepage tile opens it
 ```
+
+## Run / Test / Deployed
+- Run: open `game/index.html` in a browser (no build step).
+- Test: `node --test tests/game.test.mjs tests/smoke.test.mjs tests/snapshot.test.mjs`
+- Sprint day: `snapshots/2026-12-14 - Invasion.html` (private), frozen from `game/index.html`.
