@@ -397,9 +397,20 @@ function offsetLine(a, b, off) {
   ctx.stroke();
 }
 
+// Lane divider that stops short of each end, so dashes never run into a junction.
+function dividerLine(a, b, off) {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  const px = -(b.y - a.y) / len * off, py = (b.x - a.x) / len * off;
+  const t0 = 0.18, t1 = 0.82;
+  ctx.beginPath();
+  ctx.moveTo(a.x + (b.x - a.x) * t0 + px, a.y + (b.y - a.y) * t0 + py);
+  ctx.lineTo(a.x + (b.x - a.x) * t1 + px, a.y + (b.y - a.y) * t1 + py);
+  ctx.stroke();
+}
+
 function drawRoads() {
   const { laneWidth: lw, curb } = CONFIG;
-  ctx.lineCap = 'butt';
+  ctx.lineCap = 'round';                                   // round ends make junctions join without notches
   ctx.save();                                              // soft shadow under the whole road
   ctx.translate(5, 7);
   for (const [a, b, L] of CONFIG.roads) {
@@ -422,7 +433,7 @@ function drawRoads() {
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 3;
     ctx.setLineDash([14, 12]);
-    for (let k = 1; k < L; k++) offsetLine(NODES[a], NODES[b], (k - L / 2) * lw);
+    for (let k = 1; k < L; k++) dividerLine(NODES[a], NODES[b], (k - L / 2) * lw);
     ctx.setLineDash([]);
   }
   NODES.forEach(n => {                                     // entrances (green) and the exit gate (red)
