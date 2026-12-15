@@ -5,4 +5,4 @@ what: "Whimsical storybook tower defense: invaders walk road grids, 3-tier pie c
 next: "Add invader and tower variety; playtest wave pacing"
 active: false         # true pulls this repo's tasks into J's queue
 public: false         # informational; each sprint day's snapshot decides publishing
-settings_done: false  # J sets the repo settings listed in CLAUDE.md, then this flips to true
+settings_done: true  # J sets the repo settings listed in CLAUDE.md, then this flips to true
