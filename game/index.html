@@ -2,71 +2,120 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>2026-12-14 - Invasion</title>
 <style>
 :root{color-scheme:light;--ink:#2a1240}
 *{box-sizing:border-box}
-body{margin:0;font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:#7a3ff2;overflow-x:hidden}
-main{max-width:1000px;margin:0 auto;padding:8px}
-.hud{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:6px 0}
-.stat{background:#fff6d8;border:3px solid var(--ink);border-radius:14px;padding:6px 12px;font-weight:700}
-button{font:inherit;font-weight:800;min-height:44px;min-width:44px;padding:0 16px;border:3px solid var(--ink);border-radius:14px;background:#ffe14d;color:var(--ink);cursor:pointer}
+html,body{margin:0;height:100%;overflow:hidden;background:#8fd14f}
+body{font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink)}
+canvas{position:fixed;inset:0;z-index:0;display:block;width:100vw;height:100dvh;touch-action:manipulation}
+.top{position:fixed;z-index:2;top:0;left:0;right:0;padding:calc(8px + env(safe-area-inset-top)) 8px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;pointer-events:none}
+.banner{position:fixed;z-index:3;top:50%;left:50%;transform:translate(-50%,-50%);background:#ff5fa8;color:#fff;border:4px solid var(--ink);border-radius:18px;padding:14px 22px;font-weight:800;font-size:20px;text-align:center;pointer-events:none;transition:opacity .4s}
+.banner.hide{opacity:0}
+.top>*{pointer-events:auto}
+.stat{background:#fff6d8;border:3px solid var(--ink);border-radius:14px;padding:6px 10px;font-weight:700}
+button{font:inherit;font-weight:800;min-height:44px;min-width:44px;padding:0 14px;border:3px solid var(--ink);border-radius:14px;background:#ffe14d;color:var(--ink);cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
 #start{background:#ff5fa8;color:#fff}
-canvas{display:block;width:100%;height:auto;border:4px solid var(--ink);border-radius:18px;background:#b6ec4a;touch-action:manipulation}
-.msg{min-height:1.4em;margin:6px 2px;font-weight:700;color:#fff}
+.msg{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));margin:0;text-align:center;font-weight:700;color:#fff;text-shadow:0 2px 0 var(--ink);pointer-events:none}
 </style>
 </head>
 <body>
-<main>
-<div class="hud">
+<div class="top">
   <span class="stat" id="gum">Gumdrops 0</span>
   <span class="stat" id="hearts">Hearts 0</span>
   <span class="stat" id="wave">Wave 0</span>
   <button id="start" type="button">Start wave 1</button>
   <button id="speed" type="button" aria-pressed="false">Speed x1</button>
 </div>
-<canvas id="c" width="1000" height="600" aria-label="Battlefield"></canvas>
-<p class="msg" id="msg">Tap an empty block to build a cannon (100). Tap a cannon to upgrade it.</p>
-</main>
+<canvas id="c" aria-label="Battlefield"></canvas>
+<div class="banner" id="banner" role="status">Built with Haiku 5.5</div>
+<p class="msg" id="msg">Tap a block beside the road to build a cannon (100). Tap a cannon to upgrade it.</p>
 
 <script id="logic">
-// Pure game logic: no DOM. The test in tests/game.test.mjs reads this block.
+// Pure game logic: no DOM. tests/game.test.mjs reads this block.
+// World is portrait (500 x 1000). Invaders enter at the top and must reach the single exit at the bottom.
 const CONFIG = {
-  cols: 5, rows: 4, x0: 80, y0: 80, dx: 220, dy: 150,
+  world: { w: 500, h: 1000 },
+  laneWidth: 22,
+  curb: 14,
   start: { gumdrops: 250, hearts: 15 },
-  entries: [[0, 1], [0, 2], [2, 0], [2, 3]],   // [col, row] where invaders come in
-  exits: [[4, 1], [4, 2]],                      // [col, row] exit roads; reaching one costs hearts
+  // Road network. kind: 'entry' (invaders spawn), 'exit' (the gate you protect), otherwise a junction.
+  nodes: [
+    { x: 70,  y: 0,    kind: 'entry' },  // 0 top-left entrance
+    { x: 250, y: 0,    kind: 'entry' },  // 1 top-centre entrance
+    { x: 430, y: 0,    kind: 'entry' },  // 2 top-right entrance
+    { x: 70,  y: 260 },                  // 3 junction
+    { x: 250, y: 180 },                  // 4 junction
+    { x: 430, y: 260 },                  // 5 junction
+    { x: 160, y: 480 },                  // 6 junction
+    { x: 340, y: 480 },                  // 7 junction
+    { x: 250, y: 720 },                  // 8 junction, last stop before the gate
+    { x: 250, y: 1000, kind: 'exit' }    // 9 bottom exit
+  ],
+  // Roads: [from, to, lanes]. Lanes are 1 to 3.
+  roads: [
+    [0, 3, 2], [1, 4, 2], [4, 3, 1], [4, 5, 2], [2, 5, 2],
+    [3, 6, 3], [5, 7, 3], [6, 7, 2], [6, 8, 2], [7, 8, 2], [8, 9, 3]
+  ],
+  pads: { offset: 74, clear: 66, spacing: 110, margin: 40, max: 12 },  // build spots beside roads
   invader: { hp: 3, speed: 60, reward: 10, leak: 1 },
   waves: { total: 12, base: 5, step: 3, gap: 0.9 },
   clearBonus: 50,
-  tiers: [                                      // tiers[t-1] = tier t; cost = build (tier 1) or upgrade into tier t+1
+  tiers: [                                  // tiers[t-1] = tier t. cost = build (tier 1), or upgrade into tier t+1
     { cost: 100, dmg: 1,   range: 110, interval: 1.0 },
     { cost: 150, dmg: 2,   range: 130, interval: 0.7 },
     { cost: 250, dmg: 3.5, range: 150, interval: 0.45 }
   ]
 };
-const PADS = (CONFIG.cols - 1) * (CONFIG.rows - 1);   // one build pad per block
 
-const nodeIndex = (c, r) => r * CONFIG.cols + c;
-const colOf = i => i % CONFIG.cols;
-const rowOf = i => Math.floor(i / CONFIG.cols);
-function nodeXY(i) { return { x: CONFIG.x0 + colOf(i) * CONFIG.dx, y: CONFIG.y0 + rowOf(i) * CONFIG.dy }; }
-function padXY(p) {
-  const c = p % (CONFIG.cols - 1), r = Math.floor(p / (CONFIG.cols - 1));
-  return { x: CONFIG.x0 + (c + 0.5) * CONFIG.dx, y: CONFIG.y0 + (r + 0.5) * CONFIG.dy };
+const NODES = CONFIG.nodes;
+const ADJ = NODES.map(() => []);
+for (const [a, b] of CONFIG.roads) { ADJ[a].push(b); ADJ[b].push(a); }
+
+// Steps to the exit, by breadth-first search from the exit.
+const DIST = (() => {
+  const d = NODES.map(() => Infinity), q = [];
+  NODES.forEach((n, i) => { if (n.kind === 'exit') { d[i] = 0; q.push(i); } });
+  for (let k = 0; k < q.length; k++)
+    for (const n of ADJ[q[k]]) if (d[n] === Infinity) { d[n] = d[q[k]] + 1; q.push(n); }
+  return d;
+})();
+
+const findRoad = (a, b) => CONFIG.roads.find(([x, y]) => (x === a && y === b) || (x === b && y === a));
+const laneCount = (a, b) => findRoad(a, b)[2];
+const segLen = (a, b) => Math.hypot(NODES[b].x - NODES[a].x, NODES[b].y - NODES[a].y);
+const isExit = i => NODES[i].kind === 'exit';
+const entryNodes = () => NODES.map((n, i) => (n.kind === 'entry' ? i : -1)).filter(i => i >= 0);
+
+function segDist(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
 }
-function neighbors(i) {
-  const c = colOf(i), r = rowOf(i), out = [];
-  if (c > 0) out.push(nodeIndex(c - 1, r));
-  if (c < CONFIG.cols - 1) out.push(nodeIndex(c + 1, r));
-  if (r > 0) out.push(nodeIndex(c, r - 1));
-  if (r < CONFIG.rows - 1) out.push(nodeIndex(c, r + 1));
-  return out;
+function roadDist(p) {
+  return Math.min(...CONFIG.roads.map(([a, b]) => segDist(p, NODES[a], NODES[b])));
 }
-const isExit = i => CONFIG.exits.some(([c, r]) => nodeIndex(c, r) === i);
-const entryNodes = () => CONFIG.entries.map(([c, r]) => nodeIndex(c, r));
+
+// Build spots: beside each road, on both sides, kept clear of the asphalt and spaced apart.
+function buildPads() {
+  const out = [], P = CONFIG.pads;
+  for (const [a, b] of CONFIG.roads) {
+    const A = NODES[a], B = NODES[b], len = segLen(a, b);
+    const ux = (B.x - A.x) / len, uy = (B.y - A.y) / len;
+    const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
+    for (const sign of [1, -1]) {
+      const p = { x: mx - uy * sign * P.offset, y: my + ux * sign * P.offset };
+      if (p.x < P.margin || p.y < P.margin || p.x > CONFIG.world.w - P.margin || p.y > CONFIG.world.h - P.margin) continue;
+      if (roadDist(p) < P.clear) continue;
+      if (out.some(q => Math.hypot(q.x - p.x, q.y - p.y) < P.spacing)) continue;
+      out.push(p);
+    }
+  }
+  return out.slice(0, P.max);
+}
+const PADS = buildPads();
 
 function waveCount(n) { return CONFIG.waves.base + (n - 1) * CONFIG.waves.step; }
 function tierStats(tier) { return CONFIG.tiers[tier - 1]; }
@@ -76,13 +125,13 @@ function makeState(rng = Math.random) {
   return {
     status: 'idle', wave: 0,
     gumdrops: CONFIG.start.gumdrops, hearts: CONFIG.start.hearts,
-    towers: Array(PADS).fill(null), invaders: [],
+    towers: Array(PADS.length).fill(null), invaders: [],
     toSpawn: 0, spawnTimer: 0, nextId: 1, fx: [], rng
   };
 }
 
 function buildTower(s, p) {
-  if (p < 0 || p >= PADS || s.towers[p] || s.gumdrops < CONFIG.tiers[0].cost) return false;
+  if (p < 0 || p >= PADS.length || s.towers[p] || s.gumdrops < CONFIG.tiers[0].cost) return false;
   s.gumdrops -= CONFIG.tiers[0].cost;
   s.towers[p] = { tier: 1, cool: 0 };
   return true;
@@ -104,28 +153,34 @@ function startWave(s) {
   return true;
 }
 
+// Next step along the road: a random branch among the junctions one step closer to the exit.
+// Invaders never turn back, so every one of them reaches the exit.
 function pickNext(s, inv) {
-  const cur = inv.node;
-  const cands = neighbors(cur).filter(n => !inv.visited.includes(n));
+  const cands = ADJ[inv.node].filter(n => DIST[n] === DIST[inv.node] - 1);
   if (!cands.length) return null;
-  const forward = cands.filter(n => colOf(n) >= colOf(cur));   // prefer moving toward the exits
-  const pool = forward.length ? forward : cands;
-  return pool[Math.floor(s.rng() * pool.length)];              // random branch at each intersection
+  return cands[Math.floor(s.rng() * cands.length)];
 }
 
 function spawnInvader(s) {
   const entries = entryNodes();
   const node = entries[Math.floor(s.rng() * entries.length)];
-  const inv = { id: s.nextId++, hp: CONFIG.invader.hp, node, next: null, t: 0, visited: [node], gone: false };
+  const inv = { id: s.nextId++, hp: CONFIG.invader.hp, node, next: null, t: 0, lane: 0, gone: false };
   inv.next = pickNext(s, inv);
+  if (inv.next !== null) inv.lane = Math.floor(s.rng() * laneCount(node, inv.next));
   s.invaders.push(inv);
 }
 
+// Position on the road: along the segment, shifted sideways to the invader's lane.
 function invPos(inv) {
-  const a = nodeXY(inv.node);
-  if (inv.next === null) return a;
-  const b = nodeXY(inv.next);
-  return { x: a.x + (b.x - a.x) * inv.t, y: a.y + (b.y - a.y) * inv.t };
+  const a = NODES[inv.node];
+  if (inv.next === null) return { x: a.x, y: a.y };
+  const b = NODES[inv.next], len = segLen(inv.node, inv.next);
+  const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+  const off = (inv.lane - (laneCount(inv.node, inv.next) - 1) / 2) * CONFIG.laneWidth;
+  return {
+    x: a.x + (b.x - a.x) * inv.t - uy * off,
+    y: a.y + (b.y - a.y) * inv.t + ux * off
+  };
 }
 
 function leak(s, inv) { s.hearts -= CONFIG.invader.leak; inv.gone = true; }
@@ -134,16 +189,14 @@ function moveInvaders(s, dt) {
   for (const inv of s.invaders) {
     if (inv.gone) continue;
     if (inv.next === null) { leak(s, inv); continue; }
-    const a = nodeXY(inv.node), b = nodeXY(inv.next);
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    inv.t += CONFIG.invader.speed * dt / len;
+    inv.t += CONFIG.invader.speed * dt / segLen(inv.node, inv.next);
     while (inv.t >= 1 && !inv.gone) {
       inv.t -= 1;
       inv.node = inv.next;
-      inv.visited.push(inv.node);
       if (isExit(inv.node)) { leak(s, inv); break; }
       inv.next = pickNext(s, inv);
       if (inv.next === null) { leak(s, inv); break; }
+      inv.lane = Math.min(inv.lane, laneCount(inv.node, inv.next) - 1);
     }
   }
   s.invaders = s.invaders.filter(i => !i.gone);
@@ -155,13 +208,13 @@ function fireTowers(s, dt) {
     if (!t) return;
     t.cool -= dt;
     if (t.cool > 0) return;
-    const st = tierStats(t.tier), c = padXY(p);
-    let best = null, bestProg = -1;
+    const st = tierStats(t.tier), c = PADS[p];
+    let best = null, bestProg = -Infinity;
     for (const inv of s.invaders) {
       if (inv.gone) continue;
       const q = invPos(inv);
       if (Math.hypot(q.x - c.x, q.y - c.y) > st.range) continue;
-      const prog = inv.visited.length + inv.t;               // target the one furthest along
+      const prog = -DIST[inv.node] + inv.t;          // target the one closest to the exit
       if (prog > bestProg) { best = inv; bestProg = prog; }
     }
     if (!best) return;
@@ -204,8 +257,20 @@ const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const $ = id => document.getElementById(id);
 const S = makeState();
 let speed = 1, last = performance.now(), lastStatus = '';
+// view maps the world onto the full screen: scale s, offset (ox, oy), in CSS pixels
+const view = { s: 1, ox: 0, oy: 0 };
 
 const msg = t => { $('msg').textContent = t; };
+
+function resize() {
+  cv.width = innerWidth;
+  cv.height = innerHeight;
+  view.s = Math.min(cv.width / CONFIG.world.w, cv.height / CONFIG.world.h);
+  view.ox = (cv.width - CONFIG.world.w * view.s) / 2;
+  view.oy = (cv.height - CONFIG.world.h * view.s) / 2;
+}
+addEventListener('resize', resize);
+resize();
 
 function hud() {
   $('gum').textContent = 'Gumdrops ' + S.gumdrops;
@@ -231,15 +296,14 @@ $('speed').addEventListener('click', () => {
 });
 
 cv.addEventListener('click', e => {
-  const r = cv.getBoundingClientRect();
-  const x = (e.clientX - r.left) * cv.width / r.width;
-  const y = (e.clientY - r.top) * cv.height / r.height;
+  const x = (e.clientX - view.ox) / view.s;
+  const y = (e.clientY - view.oy) / view.s;
   let best = -1, bestD = Infinity;
-  for (let p = 0; p < PADS; p++) {
-    const q = padXY(p), d = Math.hypot(q.x - x, q.y - y);
+  for (let p = 0; p < PADS.length; p++) {
+    const d = Math.hypot(PADS[p].x - x, PADS[p].y - y);
     if (d < bestD) { bestD = d; best = p; }
   }
-  if (bestD > 70) return;
+  if (best < 0 || bestD > 70 / view.s) return;
   if (!S.towers[best]) {
     msg(buildTower(S, best) ? 'Cannon built.' : 'Not enough gumdrops (need ' + CONFIG.tiers[0].cost + ').');
   } else {
@@ -250,63 +314,76 @@ cv.addEventListener('click', e => {
   hud();
 });
 
-function roadPath(a, b) {
+// Draw a line offset sideways from a road's centre line by `off` world units.
+function offsetLine(a, b, off) {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  const px = -(b.y - a.y) / len * off, py = (b.x - a.x) / len * off;
   ctx.beginPath();
-  ctx.moveTo(a.x, a.y);
-  ctx.lineTo(b.x, b.y);
+  ctx.moveTo(a.x + px, a.y + py);
+  ctx.lineTo(b.x + px, b.y + py);
   ctx.stroke();
 }
 
 function drawRoads() {
-  const edges = [];
-  for (let i = 0; i < CONFIG.cols * CONFIG.rows; i++)
-    for (const n of neighbors(i)) if (n > i) edges.push([nodeXY(i), nodeXY(n)]);
-  const exitRoads = CONFIG.exits.map(([c, r]) => [nodeXY(nodeIndex(c, r)), { x: 1000, y: nodeXY(nodeIndex(c, r)).y }]);
-  const entryRoads = CONFIG.entries.map(([c, r]) => [{ x: 0, y: nodeXY(nodeIndex(c, r)).y }, nodeXY(nodeIndex(c, r))]);
-  const all = edges.concat(exitRoads, entryRoads);
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = '#2a1240';
-  ctx.lineWidth = 84;
-  for (const [a, b] of all) roadPath(a, b);
-  ctx.lineWidth = 70;
-  ctx.strokeStyle = '#ffd98a';
-  for (const [a, b] of edges.concat(entryRoads)) roadPath(a, b);
-  ctx.strokeStyle = '#ff9ccf';
-  for (const [a, b] of exitRoads) roadPath(a, b);
-  ctx.setLineDash([]);
+  const { laneWidth: lw, curb } = CONFIG;
+  ctx.lineCap = 'butt';
+  for (const [a, b, L] of CONFIG.roads) {                  // sidewalks
+    ctx.strokeStyle = '#e9d7a8';
+    ctx.lineWidth = L * lw + 2 * curb + 14;
+    offsetLine(NODES[a], NODES[b], 0);
+  }
+  for (const [a, b, L] of CONFIG.roads) {                  // asphalt
+    ctx.strokeStyle = '#5b5f6b';
+    ctx.lineWidth = L * lw + 2 * curb;
+    offsetLine(NODES[a], NODES[b], 0);
+  }
+  for (const [a, b, L] of CONFIG.roads) {                  // lane dividers
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([14, 12]);
+    for (let k = 1; k < L; k++) offsetLine(NODES[a], NODES[b], (k - L / 2) * lw);
+    ctx.setLineDash([]);
+  }
+  NODES.forEach(n => {                                     // entrances (green) and the exit gate (red)
+    if (!n.kind) return;
+    ctx.fillStyle = n.kind === 'entry' ? '#3fd66b' : '#ff3b3b';
+    ctx.strokeStyle = '#2a1240';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(n.x, n.y, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  });
 }
 
 function drawPad(p) {
-  const q = padXY(p);
+  const q = PADS[p];
   ctx.fillStyle = '#c9f57a';
   ctx.strokeStyle = '#2a1240';
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.roundRect(q.x - 60, q.y - 40, 120, 80, 18);
+  ctx.roundRect(q.x - 42, q.y - 28, 84, 56, 14);
   ctx.fill();
   ctx.stroke();
 }
 
 function drawTower(p, t) {
-  const q = padXY(p);
+  const q = PADS[p];
   ctx.fillStyle = '#ff5fa8';
   ctx.strokeStyle = '#2a1240';
   ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.arc(q.x, q.y, 28, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(q.x, q.y, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   ctx.save();
   ctx.translate(q.x, q.y);
   ctx.rotate(-0.6);
-  const len = 26 + t.tier * 10;
+  const len = 22 + t.tier * 8;
   ctx.fillStyle = '#ffe14d';
-  ctx.fillRect(0, -8, len, 16);
-  ctx.strokeRect(0, -8, len, 16);
+  ctx.fillRect(0, -7, len, 14);
+  ctx.strokeRect(0, -7, len, 14);
   ctx.fillStyle = '#fff';
-  for (let k = 0; k < t.tier; k++) ctx.fillRect(8 + k * 12, -8, 4, 16);
+  for (let k = 0; k < t.tier; k++) ctx.fillRect(7 + k * 10, -7, 4, 14);
   ctx.restore();
   ctx.fillStyle = '#2a1240';
-  ctx.font = '700 16px system-ui, sans-serif';
+  ctx.font = '700 14px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('T' + t.tier, q.x, q.y + 48);
+  ctx.fillText('T' + t.tier, q.x, q.y + 38);
 }
 
 function drawInvader(inv) {
@@ -316,9 +393,9 @@ function drawInvader(inv) {
   ctx.lineWidth = 3;
   for (let k = 0; k < 10; k++) {
     const a = k / 10 * Math.PI * 2;
-    ctx.beginPath(); ctx.arc(q.x + Math.cos(a) * 14, q.y + Math.sin(a) * 14, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(q.x + Math.cos(a) * 13, q.y + Math.sin(a) * 13, 5, 0, Math.PI * 2); ctx.fill();
   }
-  ctx.beginPath(); ctx.arc(q.x, q.y, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(q.x, q.y, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   for (const dx of [-5, 5]) {
     ctx.fillStyle = '#fff';
     ctx.beginPath(); ctx.arc(q.x + dx, q.y - 3, 4, 0, Math.PI * 2); ctx.fill();
@@ -326,16 +403,18 @@ function drawInvader(inv) {
     ctx.beginPath(); ctx.arc(q.x + dx, q.y - 3, 2, 0, Math.PI * 2); ctx.fill();
   }
   ctx.fillStyle = '#2a1240';
-  ctx.fillRect(q.x - 14, q.y - 26, 28, 5);
+  ctx.fillRect(q.x - 13, q.y - 25, 26, 5);
   ctx.fillStyle = '#ff3b3b';
-  ctx.fillRect(q.x - 14, q.y - 26, 28 * Math.max(0, inv.hp) / CONFIG.invader.hp, 5);
+  ctx.fillRect(q.x - 13, q.y - 25, 26 * Math.max(0, inv.hp) / CONFIG.invader.hp, 5);
 }
 
 function draw() {
-  ctx.fillStyle = '#b6ec4a';
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#8fd14f';
   ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(view.s, 0, 0, view.s, view.ox, view.oy);
   drawRoads();
-  for (let p = 0; p < PADS; p++) drawPad(p);
+  for (let p = 0; p < PADS.length; p++) drawPad(p);
   S.towers.forEach((t, p) => { if (t) drawTower(p, t); });
   for (const inv of S.invaders) drawInvader(inv);
   for (const f of S.fx) {
@@ -343,6 +422,7 @@ function draw() {
     ctx.lineWidth = 5;
     ctx.beginPath(); ctx.moveTo(f.x1, f.y1); ctx.lineTo(f.x2, f.y2); ctx.stroke();
   }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
 function frame(now) {
@@ -352,13 +432,26 @@ function frame(now) {
   if (S.status !== lastStatus) {
     lastStatus = S.status;
     if (S.status === 'over') msg('The fuzz got through. Game over.');
-    if (S.status === 'won') msg('You won! Snugglebury is safe.');
+    if (S.status === 'won') msg('You won! The gate holds.');
     if (S.status === 'idle' && S.wave > 0) msg('Wave ' + S.wave + ' cleared. +' + CONFIG.clearBonus + ' gumdrops.');
   }
   hud();
   draw();
   requestAnimationFrame(frame);
 }
+
+// First-open banner: shown for 2 seconds, once per browser (falls back to once per load if storage is blocked).
+(() => {
+  const banner = $('banner');
+  let seen = false;
+  try {
+    seen = localStorage.getItem('invasion_intro_seen') === '1';
+    localStorage.setItem('invasion_intro_seen', '1');
+  } catch (err) { /* storage blocked: show it */ }
+  if (seen) { banner.remove(); return; }
+  setTimeout(() => banner.classList.add('hide'), 2000);
+  setTimeout(() => banner.remove(), 2400);
+})();
 
 hud();
 requestAnimationFrame(frame);
