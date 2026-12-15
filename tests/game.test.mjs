@@ -9,8 +9,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(here, '..', 'game', 'index.html'), 'utf8');
 const logic = html.match(/<script id="logic">([\s\S]*?)<\/script>/)[1];
 const G = new Function(logic + `
-return { CONFIG, PADS, makeState, startWave, spawnInvader, step, buildTower, upgradeTower,
-  waveCount, tierStats, nodeIndex, neighbors, isExit, pickNext };`)();
+return { CONFIG, PADS, NODES, DIST, makeState, startWave, spawnInvader, step, buildTower, upgradeTower,
+  waveCount, tierStats, invPos, roadDist, laneCount };`)();
 
 // Deterministic random source for repeatable runs.
 function seeded(seed) {
@@ -20,6 +20,8 @@ function seeded(seed) {
     return x / 0x7fffffff;
   };
 }
+
+const exitIndex = G.NODES.findIndex(n => n.kind === 'exit');
 
 test('wave size follows base + (n-1) * step and grows every wave', () => {
   const { base, step } = G.CONFIG.waves;
@@ -68,11 +70,11 @@ test('startWave only starts from idle and increments the wave', () => {
   assert.equal(G.startWave(s), false, 'cannot start a second wave while one runs');
 });
 
-test('an invader reaching an exit costs one heart', () => {
+test('an invader reaching the exit costs one heart', () => {
   const s = G.makeState(seeded(4));
-  const exit = G.nodeIndex(...G.CONFIG.exits[0]);
-  const from = G.nodeIndex(3, 1);
-  s.invaders.push({ id: 99, hp: 3, node: from, next: exit, t: 0.99, visited: [from], gone: false });
+  const from = G.NODES.findIndex((_, i) => G.DIST[i] === 1);
+  s.status = 'wave';
+  s.invaders.push({ id: 99, hp: 3, node: from, next: exitIndex, t: 0.995, lane: 0, gone: false });
   G.step(s, 0.1);
   assert.equal(s.hearts, G.CONFIG.start.hearts - G.CONFIG.invader.leak);
   assert.equal(s.invaders.length, 0);
@@ -81,10 +83,9 @@ test('an invader reaching an exit costs one heart', () => {
 test('reaching 0 hearts ends the game', () => {
   const s = G.makeState(seeded(5));
   s.hearts = 1;
-  const exit = G.nodeIndex(...G.CONFIG.exits[0]);
-  const from = G.nodeIndex(3, 1);
+  const from = G.NODES.findIndex((_, i) => G.DIST[i] === 1);
   s.status = 'wave';
-  s.invaders.push({ id: 98, hp: 3, node: from, next: exit, t: 0.99, visited: [from], gone: false });
+  s.invaders.push({ id: 98, hp: 3, node: from, next: exitIndex, t: 0.995, lane: 0, gone: false });
   G.step(s, 0.1);
   assert.equal(s.hearts, 0);
   assert.equal(s.status, 'over');
@@ -107,7 +108,7 @@ test('clearing a wave pays the bonus and returns to idle; the last wave wins', (
   assert.equal(s.status, 'won');
 });
 
-test('every invader leaves the map eventually, whatever the random branches', () => {
+test('every invader reaches the exit and leaves, whatever the random branches', () => {
   for (let seed = 1; seed <= 20; seed++) {
     const s = G.makeState(seeded(seed));
     s.hearts = 1e9;
@@ -121,5 +122,45 @@ test('every invader leaves the map eventually, whatever the random branches', ()
     assert.equal(s.toSpawn, 0, 'seed ' + seed + ': all invaders spawned');
     assert.equal(s.invaders.length, 0, 'seed ' + seed + ': all invaders left the map');
     assert.ok(steps < 200000, 'seed ' + seed + ': finished in time');
+  }
+});
+
+test('map: 2-3 entrances at the top, one exit at the bottom, roads with 1-3 lanes', () => {
+  const entries = G.NODES.filter(n => n.kind === 'entry');
+  const exits = G.NODES.filter(n => n.kind === 'exit');
+  assert.ok(entries.length >= 2 && entries.length <= 3, 'entrances: ' + entries.length);
+  assert.ok(exits.length >= 1 && exits.length <= 2, 'exits: ' + exits.length);
+  for (const n of entries) assert.equal(n.y, 0, 'entrances sit on the top edge');
+  for (const n of exits) assert.equal(n.y, G.CONFIG.world.h, 'exits sit on the bottom edge');
+  for (const [a, b, L] of G.CONFIG.roads) {
+    assert.ok(L >= 1 && L <= 3, 'road ' + a + '-' + b + ' has ' + L + ' lanes');
+  }
+  G.NODES.forEach((n, i) => {
+    if (n.kind === 'entry') assert.ok(Number.isFinite(G.DIST[i]), 'entrance ' + i + ' can reach an exit');
+  });
+});
+
+test('build spots sit beside the road and can reach it with a tier 1 cannon', () => {
+  assert.ok(G.PADS.length >= 6, 'pads: ' + G.PADS.length);
+  for (const p of G.PADS) {
+    const d = G.roadDist(p);
+    assert.ok(d >= G.CONFIG.pads.clear, 'pad is off the road (distance ' + d.toFixed(1) + ')');
+    assert.ok(d <= G.tierStats(1).range, 'pad can reach the road (distance ' + d.toFixed(1) + ')');
+  }
+});
+
+test('invaders stay on the road, inside their lane', () => {
+  const maxOff = (3 * G.CONFIG.laneWidth) / 2 + 1;
+  for (let seed = 1; seed <= 5; seed++) {
+    const s = G.makeState(seeded(seed));
+    s.hearts = 1e9;
+    s.status = 'wave';
+    s.toSpawn = 15;
+    for (let i = 0; i < 4000 && (s.toSpawn > 0 || s.invaders.length > 0); i++) {
+      G.step(s, 0.05);
+      for (const inv of s.invaders) {
+        assert.ok(G.roadDist(G.invPos(inv)) <= maxOff, 'seed ' + seed + ': invader strayed off the road');
+      }
+    }
   }
 });
