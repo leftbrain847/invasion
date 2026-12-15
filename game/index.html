@@ -7,31 +7,40 @@
 <style>
 :root{color-scheme:light;--ink:#2a1240}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;overflow:hidden;background:#8fd14f}
+html,body{margin:0;height:100%;overflow:hidden;background:#6fb63a}
 body{font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink)}
 canvas{position:fixed;inset:0;z-index:0;display:block;width:100vw;height:100dvh;touch-action:manipulation}
-.top{position:fixed;z-index:2;top:0;left:0;right:0;padding:calc(8px + env(safe-area-inset-top)) 8px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;pointer-events:none}
+.top{position:fixed;z-index:2;top:calc(8px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(94vw,460px);background:rgba(42,18,64,.88);border-radius:18px;padding:8px;display:grid;gap:8px;color:#fff6d8;box-shadow:0 5px 0 rgba(42,18,64,.35)}
+.stats{display:flex;justify-content:space-between;gap:6px;font-weight:800;font-size:14px}
+.stats span{background:rgba(255,246,216,.14);border-radius:10px;padding:4px 8px;white-space:nowrap}
+.controls{display:flex;gap:8px}
+.controls button{flex:1}
+button{font:inherit;font-weight:800;min-height:44px;min-width:44px;border:0;border-radius:12px;background:#ffe14d;color:var(--ink);cursor:pointer;box-shadow:0 4px 0 #b99a00;padding:0 12px}
+button:active{transform:translateY(2px);box-shadow:0 2px 0 #b99a00}
+#start{background:#ff5fa8;color:#fff;box-shadow:0 4px 0 #a8286d}
+#start:active{box-shadow:0 2px 0 #a8286d}
+button:disabled{opacity:.5;cursor:default}
+.msg{position:fixed;z-index:2;top:calc(128px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);max-width:90vw;margin:0;padding:8px 14px;border-radius:14px;background:rgba(42,18,64,.85);color:#fff6d8;font-weight:700;text-align:center;opacity:0;transition:opacity .3s;pointer-events:none}
+.msg.show{opacity:1}
 .banner{position:fixed;z-index:3;top:50%;left:50%;transform:translate(-50%,-50%);background:#ff5fa8;color:#fff;border:4px solid var(--ink);border-radius:18px;padding:14px 22px;font-weight:800;font-size:20px;text-align:center;pointer-events:none;transition:opacity .4s}
 .banner.hide{opacity:0}
-.top>*{pointer-events:auto}
-.stat{background:#fff6d8;border:3px solid var(--ink);border-radius:14px;padding:6px 10px;font-weight:700}
-button{font:inherit;font-weight:800;min-height:44px;min-width:44px;padding:0 14px;border:3px solid var(--ink);border-radius:14px;background:#ffe14d;color:var(--ink);cursor:pointer}
-button:disabled{opacity:.5;cursor:default}
-#start{background:#ff5fa8;color:#fff}
-.msg{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));margin:0;text-align:center;font-weight:700;color:#fff;text-shadow:0 2px 0 var(--ink);pointer-events:none}
 </style>
 </head>
 <body>
 <div class="top">
-  <span class="stat" id="gum">Gumdrops 0</span>
-  <span class="stat" id="hearts">Hearts 0</span>
-  <span class="stat" id="wave">Wave 0</span>
-  <button id="start" type="button">Start wave 1</button>
-  <button id="speed" type="button" aria-pressed="false">Speed x1</button>
+  <div class="stats">
+    <span id="gum">Gumdrops 0</span>
+    <span id="hearts">Hearts 0</span>
+    <span id="wave">Wave 0</span>
+  </div>
+  <div class="controls">
+    <button id="start" type="button">Start wave 1</button>
+    <button id="speed" type="button" aria-pressed="false">Speed x1</button>
+  </div>
 </div>
 <canvas id="c" aria-label="Battlefield"></canvas>
+<p class="msg" id="msg" role="status"></p>
 <div class="banner" id="banner" role="status">Built with Haiku 5.5</div>
-<p class="msg" id="msg">Tap a block beside the road to build a cannon (100). Tap a cannon to upgrade it.</p>
 
 <script id="logic">
 // Pure game logic: no DOM. tests/game.test.mjs reads this block.
@@ -61,7 +70,7 @@ const CONFIG = {
   ],
   pads: { offset: 74, clear: 66, spacing: 110, margin: 40, max: 12 },  // build spots beside roads
   invader: { hp: 3, speed: 60, reward: 10, leak: 1 },
-  waves: { total: 12, base: 5, step: 3, gap: 0.9 },
+  waves: { total: 12, base: 3, step: 3, gap: 0.9 },   // wave 1 = 3 invaders, wave 2 = 6, ...
   clearBonus: 50,
   tiers: [                                  // tiers[t-1] = tier t. cost = build (tier 1), or upgrade into tier t+1
     { cost: 100, dmg: 1,   range: 110, interval: 1.0 },
@@ -133,7 +142,7 @@ function makeState(rng = Math.random) {
 function buildTower(s, p) {
   if (p < 0 || p >= PADS.length || s.towers[p] || s.gumdrops < CONFIG.tiers[0].cost) return false;
   s.gumdrops -= CONFIG.tiers[0].cost;
-  s.towers[p] = { tier: 1, cool: 0 };
+  s.towers[p] = { tier: 1, cool: 0, aim: -0.6, recoil: 0 };
   return true;
 }
 function upgradeTower(s, p) {
@@ -206,6 +215,7 @@ function fireTowers(s, dt) {
   s.fx = s.fx.map(f => ({ ...f, t: f.t - dt })).filter(f => f.t > 0);
   s.towers.forEach((t, p) => {
     if (!t) return;
+    t.recoil = Math.max(0, t.recoil - dt);
     t.cool -= dt;
     if (t.cool > 0) return;
     const st = tierStats(t.tier), c = PADS[p];
@@ -221,6 +231,8 @@ function fireTowers(s, dt) {
     t.cool = st.interval;
     best.hp -= st.dmg;
     const q = invPos(best);
+    t.aim = Math.atan2(q.y - c.y, q.x - c.x);
+    t.recoil = 0.12;
     s.fx.push({ x1: c.x, y1: c.y, x2: q.x, y2: q.y, t: 0.2 });
     if (best.hp <= 0) { best.gone = true; s.gumdrops += CONFIG.invader.reward; }
   });
@@ -256,26 +268,87 @@ function step(s, dt) {
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const $ = id => document.getElementById(id);
 const S = makeState();
-let speed = 1, last = performance.now(), lastStatus = '';
-// view maps the world onto the full screen: scale s, offset (ox, oy), in CSS pixels
+let speed = 1, last = performance.now(), lastStatus = '', toastTimer = 0;
+// view maps the world onto the screen below the top panel: scale s, offset (ox, oy), in CSS pixels
 const view = { s: 1, ox: 0, oy: 0 };
+const TOP_RESERVE = 124, BOTTOM_RESERVE = 8;
+const TIER_COLORS = ['#ff5fa8', '#ff8a1f', '#ffd21f'];
 
-const msg = t => { $('msg').textContent = t; };
+// Short message toast. Sticky messages (game over, win) stay on screen.
+function msg(t, sticky = false) {
+  const el = $('msg');
+  el.textContent = t;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  if (!sticky) toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
+}
 
 function resize() {
   cv.width = innerWidth;
   cv.height = innerHeight;
-  view.s = Math.min(cv.width / CONFIG.world.w, cv.height / CONFIG.world.h);
+  const availH = cv.height - TOP_RESERVE - BOTTOM_RESERVE;
+  view.s = Math.min(cv.width / CONFIG.world.w, availH / CONFIG.world.h);
   view.ox = (cv.width - CONFIG.world.w * view.s) / 2;
-  view.oy = (cv.height - CONFIG.world.h * view.s) / 2;
+  view.oy = TOP_RESERVE + (availH - CONFIG.world.h * view.s) / 2;
 }
 addEventListener('resize', resize);
 resize();
 
+// Grass is painted once into an off-screen canvas: soft mottling, tufts and a few flowers.
+function makeGrass() {
+  const W = CONFIG.world.w, H = CONFIG.world.h;
+  const off = document.createElement('canvas');
+  off.width = W * 2;
+  off.height = H * 2;
+  const g = off.getContext('2d');
+  g.scale(2, 2);
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;   // fixed seed: same grass every load
+
+  const base = g.createLinearGradient(0, 0, 0, H);
+  base.addColorStop(0, '#a8e863');
+  base.addColorStop(1, '#79c243');
+  g.fillStyle = base;
+  g.fillRect(0, 0, W, H);
+
+  for (let i = 0; i < 90; i++) {
+    g.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.07)' : 'rgba(40,90,20,0.08)';
+    g.beginPath();
+    g.arc(rnd() * W, rnd() * H, 30 + rnd() * 60, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  g.strokeStyle = '#4f9a2b';
+  g.lineWidth = 2;
+  g.lineCap = 'round';
+  for (let i = 0; i < 700; i++) {
+    const x = rnd() * W, y = rnd() * H, s = 3 + rnd() * 3;
+    g.beginPath();
+    g.moveTo(x - s, y); g.lineTo(x - s * 0.4, y - s * 1.6);
+    g.moveTo(x, y);     g.lineTo(x, y - s * 2);
+    g.moveTo(x + s, y); g.lineTo(x + s * 0.4, y - s * 1.5);
+    g.stroke();
+  }
+
+  const petals = ['#fff6d8', '#ffe14d', '#ff9ccf'];
+  for (let i = 0; i < 60; i++) {
+    const x = rnd() * W, y = rnd() * H;
+    g.fillStyle = petals[Math.floor(rnd() * petals.length)];
+    for (let k = 0; k < 5; k++) {
+      const a = k / 5 * Math.PI * 2;
+      g.beginPath(); g.arc(x + Math.cos(a) * 3.5, y + Math.sin(a) * 3.5, 2.6, 0, Math.PI * 2); g.fill();
+    }
+    g.fillStyle = '#ff7a00';
+    g.beginPath(); g.arc(x, y, 2, 0, Math.PI * 2); g.fill();
+  }
+  return off;
+}
+const GRASS = makeGrass();
+
 function hud() {
   $('gum').textContent = 'Gumdrops ' + S.gumdrops;
   $('hearts').textContent = 'Hearts ' + S.hearts;
-  $('wave').textContent = 'Wave ' + S.wave + ' of ' + CONFIG.waves.total;
+  $('wave').textContent = 'Wave ' + S.wave + '/' + CONFIG.waves.total;
   const startBtn = $('start');
   if (S.status === 'won') startBtn.textContent = 'You won!';
   else if (S.status === 'over') startBtn.textContent = 'Game over';
@@ -327,6 +400,14 @@ function offsetLine(a, b, off) {
 function drawRoads() {
   const { laneWidth: lw, curb } = CONFIG;
   ctx.lineCap = 'butt';
+  ctx.save();                                              // soft shadow under the whole road
+  ctx.translate(5, 7);
+  for (const [a, b, L] of CONFIG.roads) {
+    ctx.strokeStyle = 'rgba(20,50,10,0.22)';
+    ctx.lineWidth = L * lw + 2 * curb + 18;
+    offsetLine(NODES[a], NODES[b], 0);
+  }
+  ctx.restore();
   for (const [a, b, L] of CONFIG.roads) {                  // sidewalks
     ctx.strokeStyle = '#e9d7a8';
     ctx.lineWidth = L * lw + 2 * curb + 14;
@@ -355,35 +436,83 @@ function drawRoads() {
 
 function drawPad(p) {
   const q = PADS[p];
-  ctx.fillStyle = '#c9f57a';
-  ctx.strokeStyle = '#2a1240';
+  ctx.fillStyle = 'rgba(40,70,20,0.28)';                   // drop shadow
+  ctx.beginPath();
+  ctx.roundRect(q.x - 42, q.y - 28 + 5, 84, 56, 14);
+  ctx.fill();
+  ctx.fillStyle = '#e8cd96';                               // packed-dirt plot
+  ctx.strokeStyle = '#7a5a2e';
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.roundRect(q.x - 42, q.y - 28, 84, 56, 14);
   ctx.fill();
   ctx.stroke();
+  ctx.setLineDash([6, 5]);                                 // inner dashed border marks the build spot
+  ctx.strokeStyle = 'rgba(122,90,46,0.6)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(q.x - 34, q.y - 20, 68, 40, 10);
+  ctx.stroke();
+  ctx.setLineDash([]);
 }
 
 function drawTower(p, t) {
-  const q = PADS[p];
-  ctx.fillStyle = '#ff5fa8';
+  const q = PADS[p], col = TIER_COLORS[t.tier - 1];
+  ctx.fillStyle = 'rgba(20,40,10,0.3)';                    // shadow
+  ctx.beginPath(); ctx.ellipse(q.x + 5, q.y + 8, 26, 13, 0, 0, Math.PI * 2); ctx.fill();
+
+  const shine = ctx.createRadialGradient(q.x - 7, q.y - 9, 3, q.x, q.y, 25);   // domed base
+  shine.addColorStop(0, '#ffffff');
+  shine.addColorStop(0.45, col);
+  shine.addColorStop(1, col);
+  ctx.fillStyle = shine;
   ctx.strokeStyle = '#2a1240';
   ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.arc(q.x, q.y, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(q.x, q.y, 24, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  if (t.tier >= 2) {                                       // tier 2+: inner ring
+    ctx.strokeStyle = '#fff6d8';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(q.x, q.y, 16, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (t.tier >= 3) {                                       // tier 3: gold sparkle
+    ctx.fillStyle = '#fff6d8';
+    ctx.beginPath();
+    const sx = q.x + 16, sy = q.y - 16;
+    ctx.moveTo(sx, sy - 6); ctx.lineTo(sx + 2, sy - 2); ctx.lineTo(sx + 6, sy);
+    ctx.lineTo(sx + 2, sy + 2); ctx.lineTo(sx, sy + 6); ctx.lineTo(sx - 2, sy + 2);
+    ctx.lineTo(sx - 6, sy); ctx.lineTo(sx - 2, sy - 2); ctx.closePath(); ctx.fill();
+  }
+
+  const kick = -(t.recoil / 0.12) * 6;                     // barrel slides back when it fires
   ctx.save();
   ctx.translate(q.x, q.y);
-  ctx.rotate(-0.6);
-  const len = 22 + t.tier * 8;
-  ctx.fillStyle = '#ffe14d';
-  ctx.fillRect(0, -7, len, 14);
-  ctx.strokeRect(0, -7, len, 14);
-  ctx.fillStyle = '#fff';
-  for (let k = 0; k < t.tier; k++) ctx.fillRect(7 + k * 10, -7, 4, 14);
+  ctx.rotate(t.aim);
+  const len = 26 + t.tier * 6, x0 = 4 + kick;
+  const barrel = ctx.createLinearGradient(0, -7, 0, 7);
+  barrel.addColorStop(0, '#6d7080');
+  barrel.addColorStop(0.5, '#3d3f4c');
+  barrel.addColorStop(1, '#2a2c36');
+  ctx.fillStyle = barrel;
+  ctx.strokeStyle = '#2a1240';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(x0, -7, len, 14, 6); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#fff6d8';                               // bands, one per tier
+  for (let k = 0; k < t.tier; k++) ctx.fillRect(x0 + 12 + k * 12, -7, 4, 14);
+  ctx.fillStyle = '#2a1240';                               // muzzle
+  ctx.beginPath(); ctx.ellipse(x0 + len, 0, 3.5, 7, 0, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
-  ctx.fillStyle = '#2a1240';
-  ctx.font = '700 14px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('T' + t.tier, q.x, q.y + 38);
+
+  ctx.fillStyle = '#2a1240';                               // hub
+  ctx.beginPath(); ctx.arc(q.x, q.y, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(q.x - 2.5, q.y - 2.5, 2.6, 0, Math.PI * 2); ctx.fill();
+
+  for (let k = 0; k < 3; k++) {                            // tier pips
+    ctx.fillStyle = k < t.tier ? col : 'rgba(42,18,64,0.25)';
+    ctx.strokeStyle = '#2a1240';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(q.x - 12 + k * 12, q.y + 35, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
 }
 
 function drawInvader(inv) {
@@ -410,9 +539,10 @@ function drawInvader(inv) {
 
 function draw() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#8fd14f';
+  ctx.fillStyle = '#6fb63a';
   ctx.fillRect(0, 0, cv.width, cv.height);
   ctx.setTransform(view.s, 0, 0, view.s, view.ox, view.oy);
+  ctx.drawImage(GRASS, 0, 0, CONFIG.world.w, CONFIG.world.h);
   drawRoads();
   for (let p = 0; p < PADS.length; p++) drawPad(p);
   S.towers.forEach((t, p) => { if (t) drawTower(p, t); });
@@ -431,8 +561,8 @@ function frame(now) {
   step(S, dt * speed);
   if (S.status !== lastStatus) {
     lastStatus = S.status;
-    if (S.status === 'over') msg('The fuzz got through. Game over.');
-    if (S.status === 'won') msg('You won! The gate holds.');
+    if (S.status === 'over') msg('The fuzz got through. Game over.', true);
+    if (S.status === 'won') msg('You won! The gate holds.', true);
     if (S.status === 'idle' && S.wave > 0) msg('Wave ' + S.wave + ' cleared. +' + CONFIG.clearBonus + ' gumdrops.');
   }
   hud();
